@@ -45,6 +45,9 @@ const formatToShort = (n) => {
   return String(num);
 };
 
+// Normalisasi SUPER KUAT: menangani huruf besar/kecil, spasi ganda, dan hidden characters (\u00A0, \u200B, dll)
+const normalize = (val) => String(val || "").toLowerCase().replace(/[\s\u00A0\u200B\u200C\u200D\uFEFF]+/g, " ").trim();
+
 /* =========================
    COMMAND
 ========================= */
@@ -69,13 +72,25 @@ export default {
       console.log(`🔄 [RESELLI] Mencari transaksi untuk tanggal: ${targetDate}`);
       const allRows = await fetchAllRows();
 
+      // PERBAIKAN: Normalisasi data PENTING langsung saat memfilter tanggal
       const dateRows = allRows
-        .map((r, idx) => ({ row: r, idx }))
-        .filter(({ row }) => {
-          if (!row || !row[12]) return false;
-          const rowDateStr = row[12].split('T')[0];
-          return rowDateStr === targetDate;
-        });
+        .map((r, idx) => {
+          if (!r || !r[12]) return null;
+          const rowDateStr = r[12].split('T')[0];
+          if (rowDateStr !== targetDate) return null;
+
+          return {
+            idx,
+            row: r,
+            // Simpan versi normal untuk memudahkan pencocokan
+            nJenis: normalize(r[0]),
+            nKategori: normalize(r[1]),
+            nSubKategori: normalize(r[2]),
+            nDesc: normalize(r[3] || `__nonedesc_${idx}`),
+            time: new Date(r[12]).getTime()
+          };
+        })
+        .filter(item => item !== null);
 
       if (dateRows.length === 0) {
         return ctx.reply(`❌ Tidak ditemukan transaksi apa pun untuk tanggal: ${targetDate}`);
@@ -84,52 +99,51 @@ export default {
       const processedIdx = new Set();
       const entries = [];
 
+      // PERBAIKAN: Kelompokkan berdasarkan nDesc yang sudah dinormalisasi
       const byDesc = {};
       for (const item of dateRows) {
-        const desc = item.row[3] || `__nonedesc_${item.idx}`;
-        if (!byDesc[desc]) byDesc[desc] = [];
-        byDesc[desc].push(item);
+        if (!byDesc[item.nDesc]) byDesc[item.nDesc] = [];
+        byDesc[item.nDesc].push(item);
       }
 
       // 1. Handle Pasangan Selli
       for (const desc in byDesc) {
         const group = byDesc[desc];
-        const pengeluaran = group.find(i => i.row[0] === 'Pengeluaran' && i.row[1] === 'Usaha' && i.row[2] === 'Penjualan');
-        const pemasukan = group.find(i => i.row[0] === 'Pemasukan' && i.row[1] === 'Usaha' && i.row[2] === 'Penjualan');
+        // PERBAIKAN: Gunakan nJenis, nKategori, nSubKategori yang sudah dinormalisasi
+        const pengeluaran = group.find(i => i.nJenis === 'pengeluaran' && i.nKategori === 'usaha' && i.nSubKategori === 'penjualan');
+        const pemasukan = group.find(i => i.nJenis === 'pemasukan' && i.nKategori === 'usaha' && i.nSubKategori === 'penjualan');
 
         if (pengeluaran && pemasukan) {
-          const time = new Date(pemasukan.row[12]).getTime();
-          const akunKeluar = pengeluaran.row[6] || "TidakDiketahui";
-          const akunMasuk = pemasukan.row[6] || "TidakDiketahui";
+          const akunKeluar = (pengeluaran.row[6] || "TidakDiketahui").trim();
+          const akunMasuk = (pemasukan.row[6] || "TidakDiketahui").trim();
           const jmlKeluar = formatToShort(pengeluaran.row[4]);
           const jmlMasuk = formatToShort(pemasukan.row[4]);
           const cleanDesc = desc.replace(/\|/g, "-").replace(/"/g, "'");
           
           entries.push({
-            time,
+            time: pemasukan.time,
             command: `/selli ${akunKeluar} ${akunMasuk} ${jmlKeluar} ${jmlMasuk} -desc "${cleanDesc}"`
           });
           processedIdx.add(pengeluaran.idx);
           processedIdx.add(pemasukan.idx);
+          console.log(`✅ [SELLI] Berhasil memasangkan idx ${pengeluaran.idx} & ${pemasukan.idx} (desc: ${desc})`);
         }
       }
 
-      // 2. Handle Pasangan Transfer Antar Akun (TANPA PIPE)
+      // 2. Handle Pasangan Transfer Antar Akun
       for (const desc in byDesc) {
         const group = byDesc[desc];
-        const pengeluaranTransfer = group.find(i => i.row[0] === 'Pengeluaran' && i.row[1] === 'Transfer' && i.row[2] === 'Antar Akun');
-        const pemasukanTransfer = group.find(i => i.row[0] === 'Pemasukan' && i.row[1] === 'Transfer' && i.row[2] === 'Antar Akun');
+        const pengeluaranTransfer = group.find(i => i.nJenis === 'pengeluaran' && i.nKategori === 'transfer' && i.nSubKategori === 'antar akun');
+        const pemasukanTransfer = group.find(i => i.nJenis === 'pemasukan' && i.nKategori === 'transfer' && i.nSubKategori === 'antar akun');
 
         if (pengeluaranTransfer && pemasukanTransfer) {
-          const time = new Date(pemasukanTransfer.row[12]).getTime();
+          const akunAsal = (pengeluaranTransfer.row[6] || "TidakDiketahui").trim();
+          const akunTujuan = (pemasukanTransfer.row[6] || "TidakDiketahui").trim();
           
-          const akunAsal = pengeluaranTransfer.row[6] || "TidakDiketahui";
-          const akunTujuan = pemasukanTransfer.row[6] || "TidakDiketahui";
+          const jumlahKirim = (pengeluaranTransfer.row[4] || "0").trim();
+          const jumlahTerima = (pemasukanTransfer.row[4] || "0").trim();
           
-          const jumlahKirim = pengeluaranTransfer.row[4] || "0";
-          const jumlahTerima = pemasukanTransfer.row[4] || "0";
-          
-          const rawDesc = pengeluaranTransfer.row[3] || "";
+          const rawDesc = (pengeluaranTransfer.row[3] || "").trim();
           const cleanDesc = rawDesc.replace(/\|/g, "-").replace(/"/g, "'");
           const defaultDesc = `Transfer ${akunAsal} ke ${akunTujuan}`;
           const finalDesc = (cleanDesc && cleanDesc !== defaultDesc) ? cleanDesc : defaultDesc;
@@ -140,10 +154,11 @@ export default {
           }
           command += ` -desc "${finalDesc}"`;
 
-          entries.push({ time, command });
+          entries.push({ time: pemasukanTransfer.time, command });
           
           processedIdx.add(pengeluaranTransfer.idx);
           processedIdx.add(pemasukanTransfer.idx);
+          console.log(`✅ [TRANSFER] Berhasil memasangkan idx ${pengeluaranTransfer.idx} & ${pemasukanTransfer.idx} (desc: ${desc})`);
         }
       }
 
@@ -152,21 +167,26 @@ export default {
         if (processedIdx.has(item.idx)) continue;
         const row = item.row;
         
-        const jenis = row[0] || 'Pemasukan';
-        const kategori = row[1] || 'Lainnya';
-        const subKategori = row[2] || 'Lainnya';
-        const desc = (row[3] || 'Tanpa Deskripsi').replace(/\|/g, "-");
-        const jumlah = row[4] || '0';
-        const akun = row[6] || 'TidakDiketahui';
-        const metode = row[7] || 'Transfer';
-        const tag = (row[10] !== undefined && row[10].trim() !== "") ? row[10].trim() : "-";
-        const catatan = (row[11] !== undefined && row[11].trim() !== "") ? row[11].trim() : "-";
-        const time = new Date(row[12]).getTime();
+        // DEBUG LOG yang lebih baik: Tampilkan data mentah DAN data normal
+        console.log(`⚠️ [DEBUG] Baris idx ${item.idx} TIDAK terpasangkan. Data:`, {
+          mentah: { jenis: row[0], kategori: row[1], sub: row[2], desc: row[3] },
+          normal: { jenis: item.nJenis, kategori: item.nKategori, sub: item.nSubKategori, desc: item.nDesc }
+        });
 
-        if (jenis === 'Pemasukan' || jenis === 'Pengeluaran') {
+        const jenisOut = (row[0] || 'Pemasukan').trim();
+        const kategoriOut = (row[1] || 'Lainnya').trim();
+        const subKategoriOut = (row[2] || 'Lainnya').trim();
+        const descOut = (row[3] || 'Tanpa Deskripsi').trim().replace(/\|/g, "-");
+        const jumlah = (row[4] || '0').trim();
+        const akun = (row[6] || 'TidakDiketahui').trim();
+        const metode = (row[7] || 'Transfer').trim();
+        const tag = (row[10] !== undefined && String(row[10]).trim() !== "") ? String(row[10]).trim() : "-";
+        const catatan = (row[11] !== undefined && String(row[11]).trim() !== "") ? String(row[11]).trim() : "-";
+
+        if (jenisOut === 'Pemasukan' || jenisOut === 'Pengeluaran') {
           entries.push({ 
-            time, 
-            command: `/addbalancei ${jenis}|${kategori}|${subKategori}|${desc}|${jumlah}|${akun}|${metode}|${tag}|${catatan}` 
+            time: item.time, 
+            command: `/addbalancei ${jenisOut}|${kategoriOut}|${subKategoriOut}|${descOut}|${jumlah}|${akun}|${metode}|${tag}|${catatan}` 
           });
         }
       }
@@ -174,13 +194,32 @@ export default {
       // 4. Urutkan SEMUA berdasarkan waktu (kronologis)
       entries.sort((a, b) => a.time - b.time);
 
-      // 5. Format Output (enter normal, tanpa pemisahan kategori)
-      let resultText = `📅 **Transaksi pada: ${targetDate}**\n\n`;
-      entries.forEach((e) => {
-        resultText += `\`${e.command}\`\n`;
-      });
+      // 5. Format Output dengan CHUNKING
+      const MAX_LENGTH = 4000;
+      const messagesToSend = [];
+      let currentMessage = `📅 **Transaksi pada: ${targetDate}**\n\n`;
 
-      return ctx.reply(resultText.trim(), { parse_mode: "Markdown" });
+      for (const e of entries) {
+        const line = `\`${e.command}\`\n`;
+        if ((currentMessage + line).length > MAX_LENGTH) {
+          messagesToSend.push(currentMessage.trim());
+          currentMessage = `📅 **Transaksi pada: ${targetDate} (Lanjutan)**\n\n` + line;
+        } else {
+          currentMessage += line;
+        }
+      }
+      
+      if (currentMessage.trim().length > 30) {
+        messagesToSend.push(currentMessage.trim());
+      }
+
+      // 6. Kirim semua chunk pesan secara berurutan
+      for (const msg of messagesToSend) {
+        await ctx.reply(msg, { parse_mode: "Markdown" });
+        if (messagesToSend.length > 1) {
+          await new Promise(resolve => setTimeout(resolve, 300));
+        }
+      }
 
     } catch (error) {
       console.error("💥 [RESELLI] CRASH:", error);
