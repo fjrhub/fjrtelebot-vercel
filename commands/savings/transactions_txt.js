@@ -22,7 +22,7 @@ async function fetchTransactions() {
   const sheets = sheetsClient();
   const res = await sheets.spreadsheets.values.get({
     spreadsheetId: process.env.SPREADSHEET_ID,
-    range: "Sheet1!A2:N",
+    range: "Sheet1!A2:N", // 14 Kolom (A sampai N)
   });
   return res.data.values || [];
 }
@@ -57,9 +57,14 @@ const getHeaderIcon = (jenis) => {
 /* =========================
    GENERATE FULL TEXT
 ========================= */
-function generateFullText(rows, sortType) {
-  let text = `📒 DAFTAR SEMUA TRANSAKSI (${sortType.toUpperCase()})\n`;
-  text += `Jumlah: ${rows.length} transaksi\n`;
+function generateFullText(rows, sortType, filterInfo, totalColumns) {
+  let text = `📒 DAFTAR TRANSAKSI (${sortType.toUpperCase()})\n`;
+  text += `📊 Dimensi Tabel: ${rows.length} Baris (N) × ${totalColumns} Kolom (M)\n`;
+  
+  if (filterInfo.active) {
+    text += `🔍 Filter Strict (Exact Match): ${filterInfo.text}\n`;
+  }
+  
   text += `Tanggal Ekspor: ${formatDate(new Date().toISOString())}\n\n`;
   
   rows.forEach((r, i) => {
@@ -90,46 +95,109 @@ function generateFullText(rows, sortType) {
    COMMAND UNTUK GRAMMY
 ========================= */
 export default {
-  name: "transactions_txt", // Nama command berubah di sini
+  name: "transactions_txt",
   
   async execute(ctx) {
     if (ctx.from?.id !== Number(process.env.OWNER_ID)) {
       return ctx.reply("❌ Anda tidak memiliki izin untuk menggunakan command ini.");
     }
 
-    // Parse argumen command
-    const args = ctx.message.text.split(" ");
-    const sortType = args[1]?.toLowerCase() === "desc" ? "desc" : "asc";
+    // 1. Parse argumen dengan mendukung tanda kutip untuk spasi
+    const regex = /"([^"]+)"|(\S+)/g;
+    const rawArgs = [];
+    let match;
+    const text = ctx.message.text;
+    
+    while ((match = regex.exec(text)) !== null) {
+      rawArgs.push(match[1] || match[2]);
+    }
+    rawArgs.shift(); // Hapus nama command "/transactions_txt"
 
+    let sortType = "asc";
+    // Cek apakah argumen terakhir adalah asc/desc
+    if (rawArgs.length > 0 && (rawArgs[rawArgs.length - 1].toLowerCase() === "asc" || rawArgs[rawArgs.length - 1].toLowerCase() === "desc")) {
+      sortType = rawArgs.pop().toLowerCase();
+    }
+
+    // Ambil 4 parameter filter pertama (Jenis, Kategori, Sub Kategori, Deskripsi)
+    const filterJenis = rawArgs[0] ? rawArgs[0].toLowerCase() : "";
+    const filterKategori = rawArgs[1] ? rawArgs[1].toLowerCase() : "";
+    const filterSubKategori = rawArgs[2] ? rawArgs[2].toLowerCase() : "";
+    const filterDeskripsi = rawArgs[3] ? rawArgs[3].toLowerCase() : "";
+
+    // 2. Fetch data
     const rows = await fetchTransactions();
     if (!rows.length) {
       return ctx.reply("📭 Belum ada transaksi dalam database.");
     }
 
-    // Sorting berdasarkan tanggal (index 12)
+    const totalColumns = 14; // A sampai N
+
+    // 3. Sorting berdasarkan tanggal (index 12 = Dibuat pada)
     const orderedRows = [...rows].sort((a, b) => {
       const dateA = new Date(a[12] || 0).getTime();
       const dateB = new Date(b[12] || 0).getTime();
       return sortType === "desc" ? dateB - dateA : dateA - dateB;
     });
 
-    // Generate teks lengkap
-    const fullText = generateFullText(orderedRows, sortType);
+    // 4. Filtering STRICT (Exact Match) - "Kirim jika ada ini doang"
+    const filteredRows = orderedRows.filter(r => {
+      const jenis = (r[0] || "").toLowerCase();
+      const kategori = (r[1] || "").toLowerCase();
+      const subKategori = (r[2] || "").toLowerCase();
+      const deskripsi = (r[3] || "").toLowerCase();
+
+      // Menggunakan === agar harus persis sama, bukan sekadar mengandung kata
+      const matchJenis = filterJenis ? jenis === filterJenis : true;
+      const matchKategori = filterKategori ? kategori === filterKategori : true;
+      const matchSubKategori = filterSubKategori ? subKategori === filterSubKategori : true;
+      const matchDeskripsi = filterDeskripsi ? deskripsi === filterDeskripsi : true;
+
+      return matchJenis && matchKategori && matchSubKategori && matchDeskripsi;
+    });
+
+    // 5. Validasi: Jika tidak ada data yang cocok, JANGAN kirim file
+    if (filteredRows.length === 0) {
+      const criteria = [
+        filterJenis ? `Jenis: "${filterJenis}"` : "",
+        filterKategori ? `Kategori: "${filterKategori}"` : "",
+        filterSubKategori ? `Sub Kategori: "${filterSubKategori}"` : "",
+        filterDeskripsi ? `Deskripsi: "${filterDeskripsi}"` : ""
+      ].filter(Boolean).join(", ");
+      
+      return ctx.reply(`❌ Tidak ada transaksi yang **persis** cocok dengan kriteria:\n${criteria || "Tidak ada filter yang diberikan"}`);
+    }
+
+    // 6. Siapkan info filter untuk ditampilkan
+    const filterParts = [];
+    if (filterJenis) filterParts.push(`Jenis: "${filterJenis}"`);
+    if (filterKategori) filterParts.push(`Kategori: "${filterKategori}"`);
+    if (filterSubKategori) filterParts.push(`Sub Kategori: "${filterSubKategori}"`);
+    if (filterDeskripsi) filterParts.push(`Deskripsi: "${filterDeskripsi}"`);
     
-    // Kirim sebagai file .txt
+    const filterInfo = {
+      active: filterParts.length > 0,
+      text: filterParts.join(" & ")
+    };
+
+    // 7. Generate teks lengkap
+    const fullText = generateFullText(filteredRows, sortType, filterInfo, totalColumns);
+    
+    // 8. Kirim sebagai file .txt
     const buffer = Buffer.from(fullText, "utf-8");
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const filename = `transaksi_${sortType}_${timestamp}.txt`;
+    const filename = `transaksi_strict_${timestamp}.txt`;
     
     await ctx.reply("📄 File transaksi sedang diproses...", {
       reply_to_message_id: ctx.msgId,
     });
     
+    const sortLabel = sortType === "desc" ? "Terbaru dulu" : "Terlama dulu";
+    const caption = `✅ File transaksi berhasil dibuat!\n📊 Dimensi: ${filteredRows.length} Baris (N) × ${totalColumns} Kolom (M)\n🔄 Urutan: ${sortLabel}\n🔍 Filter Strict: ${filterInfo.text}`;
+
     await ctx.replyWithDocument(
       new InputFile(buffer, filename),
-      { 
-        caption: `✅ File transaksi berhasil dibuat!\n• Total: ${orderedRows.length} transaksi\n• Urutan: ${sortType === "desc" ? "Terbaru dulu" : "Terlama dulu"}` 
-      }
+      { caption }
     );
   }
 };
