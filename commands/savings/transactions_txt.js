@@ -113,19 +113,40 @@ export default {
     }
     rawArgs.shift(); // Hapus nama command "/transactions_txt"
 
+    // 2. CEK HELP COMMAND (Prioritas Tertinggi)
+    if (rawArgs.length > 0 && ["-help", "help", "?", "-h"].includes(rawArgs[0].toLowerCase())) {
+      const helpText = 
+        `📖 *Panduan Penggunaan Command* \n\n` +
+        `Command ini mengekspor data transaksi ke file \`.txt\` dengan opsi filter ketat.\n\n` +
+        `🔹 *Format Dasar:*\n` +
+        `/transactions_txt [Jenis] [Kategori] [Sub Kategori] [Deskripsi] [asc/desc]\`\n\n` +
+        `🔹 *Keterangan:*\n` +
+        `• Semua parameter filter bersifat *opsional*. Kosongkan = ambil semua data.\n` +
+        `• Gunakan *tanda kutip (" ")* jika nilai mengandung spasi (contoh: "Bunga Bank").\n` +
+        `• Tambahkan \`asc\` (terlama dulu) atau \`desc\` (terbaru dulu) di paling akhir. Default: \`asc\`.\n\n` +
+        `🔹 *Contoh Penggunaan:*\n` +
+        `1️⃣ Ambil semua data (default):\n   \`/transactions_txt\`\n` +
+        `2️⃣ Ambil semua data, urutkan terbaru:\n   \`/transactions_txt desc\`\n` +
+        `3️⃣ Filter spesifik dengan spasi:\n   \`/transactions_txt "Pemasukan" "Investasi" "Bunga Bank" "Bunga Seabank"\`\n` +
+        `4️⃣ Filter spesifik + urutkan terbaru:\n   \`/transactions_txt "Pemasukan" "Investasi" "Bunga Bank" "Bunga Seabank" desc\`\n\n` +
+        `⚠️ *Catatan:* Filter bersifat *Strict Exact Match*. File hanya akan dikirim jika ada data yang **persis sama** dengan kriteria.`;
+
+      return ctx.reply(helpText, { parse_mode: "Markdown" });
+    }
+
     let sortType = "asc";
     // Cek apakah argumen terakhir adalah asc/desc
     if (rawArgs.length > 0 && (rawArgs[rawArgs.length - 1].toLowerCase() === "asc" || rawArgs[rawArgs.length - 1].toLowerCase() === "desc")) {
       sortType = rawArgs.pop().toLowerCase();
     }
 
-    // Ambil 4 parameter filter pertama (Jenis, Kategori, Sub Kategori, Deskripsi)
+    // Ambil 4 parameter filter pertama
     const filterJenis = rawArgs[0] ? rawArgs[0].toLowerCase() : "";
     const filterKategori = rawArgs[1] ? rawArgs[1].toLowerCase() : "";
     const filterSubKategori = rawArgs[2] ? rawArgs[2].toLowerCase() : "";
     const filterDeskripsi = rawArgs[3] ? rawArgs[3].toLowerCase() : "";
 
-    // 2. Fetch data
+    // 3. Fetch data
     const rows = await fetchTransactions();
     if (!rows.length) {
       return ctx.reply("📭 Belum ada transaksi dalam database.");
@@ -133,21 +154,20 @@ export default {
 
     const totalColumns = 14; // A sampai N
 
-    // 3. Sorting berdasarkan tanggal (index 12 = Dibuat pada)
+    // 4. Sorting berdasarkan tanggal (index 12 = Dibuat pada)
     const orderedRows = [...rows].sort((a, b) => {
       const dateA = new Date(a[12] || 0).getTime();
       const dateB = new Date(b[12] || 0).getTime();
       return sortType === "desc" ? dateB - dateA : dateA - dateB;
     });
 
-    // 4. Filtering STRICT (Exact Match) - "Kirim jika ada ini doang"
+    // 5. Filtering STRICT (Exact Match)
     const filteredRows = orderedRows.filter(r => {
       const jenis = (r[0] || "").toLowerCase();
       const kategori = (r[1] || "").toLowerCase();
       const subKategori = (r[2] || "").toLowerCase();
       const deskripsi = (r[3] || "").toLowerCase();
 
-      // Menggunakan === agar harus persis sama, bukan sekadar mengandung kata
       const matchJenis = filterJenis ? jenis === filterJenis : true;
       const matchKategori = filterKategori ? kategori === filterKategori : true;
       const matchSubKategori = filterSubKategori ? subKategori === filterSubKategori : true;
@@ -156,7 +176,7 @@ export default {
       return matchJenis && matchKategori && matchSubKategori && matchDeskripsi;
     });
 
-    // 5. Validasi: Jika tidak ada data yang cocok, JANGAN kirim file
+    // 6. Validasi: Jika tidak ada data yang cocok, JANGAN kirim file
     if (filteredRows.length === 0) {
       const criteria = [
         filterJenis ? `Jenis: "${filterJenis}"` : "",
@@ -168,7 +188,7 @@ export default {
       return ctx.reply(`❌ Tidak ada transaksi yang **persis** cocok dengan kriteria:\n${criteria || "Tidak ada filter yang diberikan"}`);
     }
 
-    // 6. Siapkan info filter untuk ditampilkan
+    // 7. Siapkan info filter untuk ditampilkan
     const filterParts = [];
     if (filterJenis) filterParts.push(`Jenis: "${filterJenis}"`);
     if (filterKategori) filterParts.push(`Kategori: "${filterKategori}"`);
@@ -180,10 +200,10 @@ export default {
       text: filterParts.join(" & ")
     };
 
-    // 7. Generate teks lengkap
+    // 8. Generate teks lengkap
     const fullText = generateFullText(filteredRows, sortType, filterInfo, totalColumns);
     
-    // 8. Kirim sebagai file .txt
+    // 9. Kirim sebagai file .txt
     const buffer = Buffer.from(fullText, "utf-8");
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
     const filename = `transaksi_strict_${timestamp}.txt`;
