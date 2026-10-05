@@ -115,21 +115,31 @@ export default {
 
     // 2. CEK HELP COMMAND (Prioritas Tertinggi)
     if (rawArgs.length > 0 && ["-help", "help", "?", "-h"].includes(rawArgs[0].toLowerCase())) {
+      // Menggunakan Template Literal agar backtick (`) dan formatting lebih rapi & aman
       const helpText = 
-        `📖 *Panduan Penggunaan Command* \n\n` +
-        `Command ini mengekspor data transaksi ke file \`.txt\` dengan opsi filter ketat.\n\n` +
-        `🔹 *Format Dasar:*\n` +
-        `/transactions_txt [Jenis] [Kategori] [Sub Kategori] [Deskripsi] [asc/desc]\`\n\n` +
-        `🔹 *Keterangan:*\n` +
-        `• Semua parameter filter bersifat *opsional*. Kosongkan = ambil semua data.\n` +
-        `• Gunakan *tanda kutip (" ")* jika nilai mengandung spasi (contoh: "Bunga Bank").\n` +
-        `• Tambahkan \`asc\` (terlama dulu) atau \`desc\` (terbaru dulu) di paling akhir. Default: \`asc\`.\n\n` +
-        `🔹 *Contoh Penggunaan:*\n` +
-        `1️⃣ Ambil semua data (default):\n   \`/transactions_txt\`\n` +
-        `2️⃣ Ambil semua data, urutkan terbaru:\n   \`/transactions_txt desc\`\n` +
-        `3️⃣ Filter spesifik dengan spasi:\n   \`/transactions_txt "Pemasukan" "Investasi" "Bunga Bank" "Bunga Seabank"\`\n` +
-        `4️⃣ Filter spesifik + urutkan terbaru:\n   \`/transactions_txt "Pemasukan" "Investasi" "Bunga Bank" "Bunga Seabank" desc\`\n\n` +
-        `⚠️ *Catatan:* Filter bersifat *Strict Exact Match*. File hanya akan dikirim jika ada data yang **persis sama** dengan kriteria.`;
+`📖 *Panduan Penggunaan Command*
+
+Command ini mengekspor data transaksi ke file \`.txt\` dengan opsi filter ketat.
+
+🔹 *Format Dasar:*
+\`/transactions_txt [Jenis] [Kategori] [Sub Kategori] [Deskripsi] [asc/desc]\`
+
+🔹 *Keterangan:*
+• Semua parameter filter bersifat *opsional*. Kosongkan = ambil semua data.
+• Gunakan *tanda kutip (" ")* jika nilai mengandung spasi (contoh: "Bunga Bank").
+• Tambahkan \`asc\` (terlama dulu) atau \`desc\` (terbaru dulu) di paling akhir. Default: \`asc\`.
+
+🔹 *Contoh Penggunaan:*
+1️⃣ Ambil semua data (default):
+   \`/transactions_txt\`
+2️⃣ Ambil semua data, urutkan terbaru:
+   \`/transactions_txt desc\`
+3️⃣ Filter spesifik dengan spasi:
+   \`/transactions_txt "Pemasukan" "Investasi" "Bunga Bank" "Bunga Seabank"\`
+4️⃣ Filter spesifik + urutkan terbaru:
+   \`/transactions_txt "Pemasukan" "Investasi" "Bunga Bank" "Bunga Seabank" desc\`
+
+⚠️ *Catatan:* Filter bersifat *Strict Exact Match*. File hanya akan dikirim jika ada data yang **persis sama** dengan kriteria.`;
 
       return ctx.reply(helpText, { parse_mode: "Markdown" });
     }
