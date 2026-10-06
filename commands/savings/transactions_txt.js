@@ -45,6 +45,15 @@ const formatDate = (iso) => {
   });
 };
 
+// Fungsi: Mendapatkan string tanggal YYYY-MM-DD dalam timezone Asia/Jakarta
+const getJakartaDateString = (iso) => {
+  if (!iso) return null;
+  const date = new Date(iso);
+  const utc = date.getTime() + (date.getTimezoneOffset() * 60000);
+  const jakartaDate = new Date(utc + (3600000 * 7));
+  return jakartaDate.toISOString().split("T")[0];
+};
+
 const getHeaderIcon = (jenis) => {
   switch (jenis) {
     case "Pemasukan": return "🟢";
@@ -102,7 +111,7 @@ export default {
       return ctx.reply("❌ Anda tidak memiliki izin untuk menggunakan command ini.");
     }
 
-    // 1. Parse argumen dengan mendukung tanda kutip untuk spasi
+    // 1. Parse argumen
     const regex = /"([^"]+)"|(\S+)/g;
     const rawArgs = [];
     let match;
@@ -113,66 +122,68 @@ export default {
     }
     rawArgs.shift(); // Hapus nama command "/transactions_txt"
 
-    // 2. CEK HELP COMMAND (Prioritas Tertinggi)
+    // 2. CEK HELP COMMAND
     if (rawArgs.length > 0 && ["-help", "help", "?", "-h"].includes(rawArgs[0].toLowerCase())) {
-      // Menggunakan Template Literal agar backtick (`) dan formatting lebih rapi & aman
       const helpText = 
 `📖 *Panduan Penggunaan Command*
 
-Command ini mengekspor data transaksi ke file \`.txt\` dengan opsi filter ketat.
+Command ini mengekspor data transaksi ke file \`.txt\` atau melakukan pengecekan tanggal.
 
 🔹 *Format Dasar:*
 \`/transactions_txt [Jenis] [Kategori] [Sub Kategori] [Deskripsi] [asc/desc]\`
 
+🔹 *Mode Pengecekan Tanggal (-check):*
+\`/transactions_txt -check [Jenis] [Kategori] [Sub Kategori] [Deskripsi]\`
+*(Jika filter tidak diisi, otomatis mengecek: "Pemasukan" "Investasi" "Bunga Bank" "Bunga Seabank")*
+
 🔹 *Keterangan:*
-• Semua parameter filter bersifat *opsional*. Kosongkan = ambil semua data.
-• Gunakan *tanda kutip (" ")* jika nilai mengandung spasi (contoh: "Bunga Bank").
-• Tambahkan \`asc\` (terlama dulu) atau \`desc\` (terbaru dulu) di paling akhir. Default: \`asc\`.
+• Gunakan *tanda kutip (" ")* jika nilai mengandung spasi.
+• Tambahkan \`asc\` atau \`desc\` di paling akhir untuk mode ekspor biasa.
+• Mode \`-check\` akan memberikan 🟢 (Normal/Berurutan) atau 🔴 (Terlewat/Skip) dalam file .txt.
 
-🔹 *Contoh Penggunaan:*
-1️⃣ Ambil semua data (default):
-   \`/transactions_txt\`
-2️⃣ Ambil semua data, urutkan terbaru:
-   \`/transactions_txt desc\`
-3️⃣ Filter spesifik dengan spasi:
-   \`/transactions_txt "Pemasukan" "Investasi" "Bunga Bank" "Bunga Seabank"\`
-4️⃣ Filter spesifik + urutkan terbaru:
-   \`/transactions_txt "Pemasukan" "Investasi" "Bunga Bank" "Bunga Seabank" desc\`
-
-⚠️ *Catatan:* Filter bersifat *Strict Exact Match*. File hanya akan dikirim jika ada data yang **persis sama** dengan kriteria.`;
+🔹 *Contoh:*
+\`/transactions_txt -check\`
+\`/transactions_txt -check "Pemasukan" "Investasi" "Bunga Bank" "Bunga Seabank"\``;
 
       return ctx.reply(helpText, { parse_mode: "Markdown" });
     }
 
+    // 3. CEK MODE -CHECK
+    const isCheckMode = rawArgs.length > 0 && rawArgs[0].toLowerCase() === "-check";
+    
+    let filters = [];
     let sortType = "asc";
-    // Cek apakah argumen terakhir adalah asc/desc
-    if (rawArgs.length > 0 && (rawArgs[rawArgs.length - 1].toLowerCase() === "asc" || rawArgs[rawArgs.length - 1].toLowerCase() === "desc")) {
-      sortType = rawArgs.pop().toLowerCase();
+
+    if (isCheckMode) {
+      rawArgs.shift(); // Hapus flag -check
+      if (rawArgs.length === 0) {
+        filters = ["pemasukan", "investasi", "bunga bank", "bunga seabank"];
+      } else {
+        filters = rawArgs.map(f => f.toLowerCase());
+      }
+    } else {
+      // Mode Ekspor Biasa
+      if (rawArgs.length > 0 && (rawArgs[rawArgs.length - 1].toLowerCase() === "asc" || rawArgs[rawArgs.length - 1].toLowerCase() === "desc")) {
+        sortType = rawArgs.pop().toLowerCase();
+      }
+      filters = rawArgs.map(f => f.toLowerCase());
     }
 
-    // Ambil 4 parameter filter pertama
-    const filterJenis = rawArgs[0] ? rawArgs[0].toLowerCase() : "";
-    const filterKategori = rawArgs[1] ? rawArgs[1].toLowerCase() : "";
-    const filterSubKategori = rawArgs[2] ? rawArgs[2].toLowerCase() : "";
-    const filterDeskripsi = rawArgs[3] ? rawArgs[3].toLowerCase() : "";
+    const filterJenis = filters[0] || "";
+    const filterKategori = filters[1] || "";
+    const filterSubKategori = filters[2] || "";
+    const filterDeskripsi = filters[3] || "";
 
-    // 3. Fetch data
+    // 4. Fetch data
     const rows = await fetchTransactions();
     if (!rows.length) {
       return ctx.reply("📭 Belum ada transaksi dalam database.");
     }
 
-    const totalColumns = 14; // A sampai N
-
-    // 4. Sorting berdasarkan tanggal (index 12 = Dibuat pada)
-    const orderedRows = [...rows].sort((a, b) => {
-      const dateA = new Date(a[12] || 0).getTime();
-      const dateB = new Date(b[12] || 0).getTime();
-      return sortType === "desc" ? dateB - dateA : dateA - dateB;
-    });
+    const totalColumns = 14;
 
     // 5. Filtering STRICT (Exact Match)
-    const filteredRows = orderedRows.filter(r => {
+    const filteredRows = rows.filter(r => {
       const jenis = (r[0] || "").toLowerCase();
       const kategori = (r[1] || "").toLowerCase();
       const subKategori = (r[2] || "").toLowerCase();
@@ -186,19 +197,94 @@ Command ini mengekspor data transaksi ke file \`.txt\` dengan opsi filter ketat.
       return matchJenis && matchKategori && matchSubKategori && matchDeskripsi;
     });
 
-    // 6. Validasi: Jika tidak ada data yang cocok, JANGAN kirim file
     if (filteredRows.length === 0) {
-      const criteria = [
-        filterJenis ? `Jenis: "${filterJenis}"` : "",
-        filterKategori ? `Kategori: "${filterKategori}"` : "",
-        filterSubKategori ? `Sub Kategori: "${filterSubKategori}"` : "",
-        filterDeskripsi ? `Deskripsi: "${filterDeskripsi}"` : ""
-      ].filter(Boolean).join(", ");
-      
-      return ctx.reply(`❌ Tidak ada transaksi yang **persis** cocok dengan kriteria:\n${criteria || "Tidak ada filter yang diberikan"}`);
+      return ctx.reply(`❌ Tidak ada transaksi yang **persis** cocok dengan filter yang diberikan.`);
     }
 
-    // 7. Siapkan info filter untuk ditampilkan
+    // ============================
+    // LOGIKA KHUSUS MODE -CHECK (DIUBAH JADI .TXT)
+    // ============================
+    if (isCheckMode) {
+      const dateStrings = filteredRows
+        .map(r => getJakartaDateString(r[12])) // Index 12 = Dibuat Pada
+        .filter(d => d !== null)
+        .sort();
+
+      // Hapus duplikat tanggal
+      const uniqueDates = [...new Set(dateStrings)];
+
+      if (uniqueDates.length === 0) {
+        return ctx.reply("❌ Tidak ada data tanggal yang valid untuk dicek.");
+      }
+
+      let checkResult = [];
+      let skippedDaysTotal = 0;
+      let expectedDate = new Date(uniqueDates[0] + "T00:00:00+07:00");
+
+      for (let i = 0; i < uniqueDates.length; i++) {
+        const currentStr = uniqueDates[i];
+        const currentDate = new Date(currentStr + "T00:00:00+07:00");
+        const expectedStr = expectedDate.toISOString().split("T")[0];
+
+        if (currentStr === expectedStr) {
+          checkResult.push(`🟢 ${currentStr} (Normal)`);
+        } else {
+          const diffTime = currentDate - expectedDate;
+          const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
+          skippedDaysTotal += diffDays;
+          checkResult.push(`🔴 ${currentStr} (Terlewat ${diffDays} hari! Seharusnya: ${expectedStr})`);
+        }
+
+        expectedDate = new Date(currentDate);
+        expectedDate.setDate(expectedDate.getDate() + 1);
+      }
+
+      // Format label filter yang rapi
+      const activeFilters = [];
+      if (filterJenis) activeFilters.push(`"${filterJenis}"`);
+      if (filterKategori) activeFilters.push(`"${filterKategori}"`);
+      if (filterSubKategori) activeFilters.push(`"${filterSubKategori}"`);
+      if (filterDeskripsi) activeFilters.push(`"${filterDeskripsi}"`);
+      
+      const filterLabel = activeFilters.length > 0 ? activeFilters.join(" ") : "Default (Bunga Seabank)";
+
+      // Buat isi file .txt
+      let reportText = `📅 LAPORAN KONTINUITAS TANGGAL\n\n`;
+      reportText += `🔍 Filter: ${filterLabel}\n`;
+      reportText += `📊 Total Data Ditemukan: ${filteredRows.length} transaksi\n`;
+      reportText += `📆 Total Hari Unik Tercatat: ${uniqueDates.length} hari\n`;
+      reportText += `⚠️ Total Hari Terlewat (Skip): ${skippedDaysTotal} hari\n\n`;
+      reportText += `Rincian Urutan Tanggal:\n`;
+      reportText += checkResult.join("\n");
+
+      // Kirim sebagai file .txt (Menghindari error "message is too long")
+      const buffer = Buffer.from(reportText, "utf-8");
+      const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const filename = `cek_kontinuitas_${timestamp}.txt`;
+      
+      await ctx.reply("📄 Laporan kontinuitas tanggal sedang diproses...", {
+        reply_to_message_id: ctx.msgId,
+      });
+      
+      await ctx.replyWithDocument(
+        new InputFile(buffer, filename),
+        { 
+          caption: `✅ Laporan kontinuitas tanggal berhasil dibuat!\n📊 Total Hari: ${uniqueDates.length}\n⚠️ Total Skip: ${skippedDaysTotal} hari` 
+        }
+      );
+      
+      return; // Stop execution, jangan lanjut ke mode ekspor biasa
+    }
+
+    // ============================
+    // LOGIKA MODE EKSPOR .TXT (ASLI)
+    // ============================
+    const orderedRows = [...filteredRows].sort((a, b) => {
+      const dateA = new Date(a[12] || 0).getTime();
+      const dateB = new Date(b[12] || 0).getTime();
+      return sortType === "desc" ? dateB - dateA : dateA - dateB;
+    });
+
     const filterParts = [];
     if (filterJenis) filterParts.push(`Jenis: "${filterJenis}"`);
     if (filterKategori) filterParts.push(`Kategori: "${filterKategori}"`);
@@ -210,11 +296,9 @@ Command ini mengekspor data transaksi ke file \`.txt\` dengan opsi filter ketat.
       text: filterParts.join(" & ")
     };
 
-    // 8. Generate teks lengkap
-    const fullText = generateFullText(filteredRows, sortType, filterInfo, totalColumns);
+    const fullText = generateFullText(orderedRows, sortType, filterInfo, totalColumns);
     
-    // 9. Kirim sebagai file .txt
-    const buffer = Buffer.from(fullText, "utf-8");
+    const buf = Buffer.from(fullText, "utf-8");
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
     const filename = `transaksi_strict_${timestamp}.txt`;
     
@@ -223,10 +307,10 @@ Command ini mengekspor data transaksi ke file \`.txt\` dengan opsi filter ketat.
     });
     
     const sortLabel = sortType === "desc" ? "Terbaru dulu" : "Terlama dulu";
-    const caption = `✅ File transaksi berhasil dibuat!\n📊 Dimensi: ${filteredRows.length} Baris (N) × ${totalColumns} Kolom (M)\n🔄 Urutan: ${sortLabel}\n🔍 Filter Strict: ${filterInfo.text}`;
+    const caption = `✅ File transaksi berhasil dibuat!\n📊 Dimensi: ${orderedRows.length} Baris (N) × ${totalColumns} Kolom (M)\n🔄 Urutan: ${sortLabel}\n🔍 Filter: ${filterInfo.text || "Semua Data"}`;
 
     await ctx.replyWithDocument(
-      new InputFile(buffer, filename),
+      new InputFile(buf, filename),
       { caption }
     );
   }
