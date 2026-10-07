@@ -45,7 +45,7 @@ const formatDate = (iso) => {
   });
 };
 
-// Fungsi: Mendapatkan string tanggal YYYY-MM-DD dalam timezone Asia/Jakarta
+// Fungsi: Mendapatkan string tanggal YYYY-MM-DD dalam timezone Asia/Jakarta (WIB)
 const getJakartaDateString = (iso) => {
   if (!iso) return null;
   const date = new Date(iso);
@@ -111,7 +111,7 @@ export default {
       return ctx.reply("❌ Anda tidak memiliki izin untuk menggunakan command ini.");
     }
 
-    // 1. Parse argumen
+    // 1. Parse argumen (mendukung tanda kutip untuk spasi)
     const regex = /"([^"]+)"|(\S+)/g;
     const rawArgs = [];
     let match;
@@ -157,6 +157,7 @@ Command ini mengekspor data transaksi ke file \`.txt\` atau melakukan pengecekan
     if (isCheckMode) {
       rawArgs.shift(); // Hapus flag -check
       if (rawArgs.length === 0) {
+        // DEFAULT FILTER: Mulai dari tanggal 2 (karena tanggal 1 adalah Initial)
         filters = ["pemasukan", "investasi", "bunga bank", "bunga seabank"];
       } else {
         filters = rawArgs.map(f => f.toLowerCase());
@@ -202,7 +203,7 @@ Command ini mengekspor data transaksi ke file \`.txt\` atau melakukan pengecekan
     }
 
     // ============================
-    // LOGIKA KHUSUS MODE -CHECK (DIUBAH JADI .TXT)
+    // LOGIKA KHUSUS MODE -CHECK (FILE .TXT)
     // ============================
     if (isCheckMode) {
       const dateStrings = filteredRows
@@ -210,7 +211,7 @@ Command ini mengekspor data transaksi ke file \`.txt\` atau melakukan pengecekan
         .filter(d => d !== null)
         .sort();
 
-      // Hapus duplikat tanggal
+      // Hapus duplikat tanggal (jika ada >1 transaksi di hari yang sama)
       const uniqueDates = [...new Set(dateStrings)];
 
       if (uniqueDates.length === 0) {
@@ -219,6 +220,9 @@ Command ini mengekspor data transaksi ke file \`.txt\` atau melakukan pengecekan
 
       let checkResult = [];
       let skippedDaysTotal = 0;
+      
+      // Titik awal dimulai dari tanggal pertama yang DITEMUKAN (misal: 2026-01-02)
+      // Ini otomatis mengabaikan tanggal 1 (Initial) karena tidak masuk filter "Bunga Seabank"
       let expectedDate = new Date(uniqueDates[0] + "T00:00:00+07:00");
 
       for (let i = 0; i < uniqueDates.length; i++) {
@@ -229,12 +233,13 @@ Command ini mengekspor data transaksi ke file \`.txt\` atau melakukan pengecekan
         if (currentStr === expectedStr) {
           checkResult.push(`🟢 ${currentStr} (Normal)`);
         } else {
-          const diffTime = currentDate - expectedDate;
+          const diffTime = currentDate.getTime() - expectedDate.getTime();
           const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
           skippedDaysTotal += diffDays;
           checkResult.push(`🔴 ${currentStr} (Terlewat ${diffDays} hari! Seharusnya: ${expectedStr})`);
         }
 
+        // Set harapan untuk iterasi berikutnya: tanggal saat ini + 1 hari
         expectedDate = new Date(currentDate);
         expectedDate.setDate(expectedDate.getDate() + 1);
       }
@@ -269,7 +274,7 @@ Command ini mengekspor data transaksi ke file \`.txt\` atau melakukan pengecekan
       await ctx.replyWithDocument(
         new InputFile(buffer, filename),
         { 
-          caption: `✅ Laporan kontinuitas tanggal berhasil dibuat!\n📊 Total Hari: ${uniqueDates.length}\n⚠️ Total Skip: ${skippedDaysTotal} hari` 
+          caption: `✅ Laporan kontinuitas tanggal berhasil dibuat!\n📆 Total Hari: ${uniqueDates.length}\n⚠️ Total Skip: ${skippedDaysTotal} hari` 
         }
       );
       
@@ -299,19 +304,19 @@ Command ini mengekspor data transaksi ke file \`.txt\` atau melakukan pengecekan
     const fullText = generateFullText(orderedRows, sortType, filterInfo, totalColumns);
     
     const buf = Buffer.from(fullText, "utf-8");
-    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const filename = `transaksi_strict_${timestamp}.txt`;
+    const timestampExp = new Date().toISOString().replace(/[:.]/g, "-");
+    const filenameExp = `transaksi_strict_${timestampExp}.txt`;
     
     await ctx.reply("📄 File transaksi sedang diproses...", {
       reply_to_message_id: ctx.msgId,
     });
     
     const sortLabel = sortType === "desc" ? "Terbaru dulu" : "Terlama dulu";
-    const caption = `✅ File transaksi berhasil dibuat!\n📊 Dimensi: ${orderedRows.length} Baris (N) × ${totalColumns} Kolom (M)\n🔄 Urutan: ${sortLabel}\n🔍 Filter: ${filterInfo.text || "Semua Data"}`;
+    const captionExp = `✅ File transaksi berhasil dibuat!\n📊 Dimensi: ${orderedRows.length} Baris (N) × ${totalColumns} Kolom (M)\n🔄 Urutan: ${sortLabel}\n🔍 Filter: ${filterInfo.text || "Semua Data"}`;
 
     await ctx.replyWithDocument(
-      new InputFile(buf, filename),
-      { caption }
+      new InputFile(buf, filenameExp),
+      { caption: captionExp }
     );
   }
 };
