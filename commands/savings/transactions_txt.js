@@ -45,13 +45,17 @@ const formatDate = (iso) => {
   });
 };
 
-// Fungsi: Mendapatkan string tanggal YYYY-MM-DD dalam timezone Asia/Jakarta (WIB)
+// ✅ Fungsi: Mendapatkan string tanggal YYYY-MM-DD dalam timezone Asia/Jakarta (WIB)
+// Input: ISO string (UTC) → Output: "YYYY-MM-DD" dalam WIB
 const getJakartaDateString = (iso) => {
   if (!iso) return null;
-  const date = new Date(iso);
-  const utc = date.getTime() + (date.getTimezoneOffset() * 60000);
-  const jakartaDate = new Date(utc + (3600000 * 7));
-  return jakartaDate.toISOString().split("T")[0];
+  // Format ke string tanggal langsung di timezone Jakarta (paling akurat)
+  return new Date(iso).toLocaleDateString("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
 };
 
 const getHeaderIcon = (jenis) => {
@@ -140,6 +144,8 @@ Command ini mengekspor data transaksi ke file \`.txt\` atau melakukan pengecekan
 • Gunakan *tanda kutip (" ")* jika nilai mengandung spasi.
 • Tambahkan \`asc\` atau \`desc\` di paling akhir untuk mode ekspor biasa.
 • Mode \`-check\` akan memberikan 🟢 (Normal/Berurutan) atau 🔴 (Terlewat/Skip) dalam file .txt.
+• Tanggal pertama yang ditemukan otomatis dijadikan *Start* (🟢).
+• Semua perhitungan tanggal menggunakan timezone *Asia/Jakarta (WIB)*.
 
 🔹 *Contoh:*
 \`/transactions_txt -check\`
@@ -157,7 +163,7 @@ Command ini mengekspor data transaksi ke file \`.txt\` atau melakukan pengecekan
     if (isCheckMode) {
       rawArgs.shift(); // Hapus flag -check
       if (rawArgs.length === 0) {
-        // DEFAULT FILTER: Mulai dari tanggal 2 (karena tanggal 1 adalah Initial)
+        // DEFAULT FILTER: Bunga Seabank (tanggal 1 = Initial, jadi start otomatis dari tanggal 2)
         filters = ["pemasukan", "investasi", "bunga bank", "bunga seabank"];
       } else {
         filters = rawArgs.map(f => f.toLowerCase());
@@ -206,12 +212,13 @@ Command ini mengekspor data transaksi ke file \`.txt\` atau melakukan pengecekan
     // LOGIKA KHUSUS MODE -CHECK (FILE .TXT)
     // ============================
     if (isCheckMode) {
+      // ✅ STEP 1: Ekstrak semua tanggal dalam timezone Jakarta
       const dateStrings = filteredRows
         .map(r => getJakartaDateString(r[12])) // Index 12 = Dibuat Pada
         .filter(d => d !== null)
-        .sort();
+        .sort(); // Urutkan ascending (paling lama di index 0)
 
-      // Hapus duplikat tanggal (jika ada >1 transaksi di hari yang sama)
+      // ✅ STEP 2: Hapus duplikat tanggal (jika ada >1 transaksi di hari yang sama)
       const uniqueDates = [...new Set(dateStrings)];
 
       if (uniqueDates.length === 0) {
@@ -221,25 +228,36 @@ Command ini mengekspor data transaksi ke file \`.txt\` atau melakukan pengecekan
       let checkResult = [];
       let skippedDaysTotal = 0;
       
-      // Titik awal dimulai dari tanggal pertama yang DITEMUKAN (misal: 2026-01-02)
-      // Ini otomatis mengabaikan tanggal 1 (Initial) karena tidak masuk filter "Bunga Seabank"
-      let expectedDate = new Date(uniqueDates[0] + "T00:00:00+07:00");
+      // ✅ STEP 3: Tanggal pertama (paling awal) SELALU jadi START 🟢
+      // Tidak dipatok hardcode, tapi diambil otomatis dari data yang terfilter
+      const startDate = uniqueDates[0];
+      checkResult.push(`🟢 ${startDate} (Start - Tanggal pertama ditemukan)`);
+      
+      // ✅ STEP 4: Ekspektasi untuk tanggal berikutnya = start + 1 hari (dalam WIB)
+      let expectedDate = new Date(startDate + "T00:00:00+07:00");
+      expectedDate.setDate(expectedDate.getDate() + 1);
 
-      for (let i = 0; i < uniqueDates.length; i++) {
+      // ✅ STEP 5: Loop mulai dari index 1 (karena index 0 sudah jadi START)
+      for (let i = 1; i < uniqueDates.length; i++) {
         const currentStr = uniqueDates[i];
         const currentDate = new Date(currentStr + "T00:00:00+07:00");
-        const expectedStr = expectedDate.toISOString().split("T")[0];
+        const expectedStr = expectedDate.toLocaleDateString("en-CA", {
+          timeZone: "Asia/Jakarta",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        });
 
         if (currentStr === expectedStr) {
           checkResult.push(`🟢 ${currentStr} (Normal)`);
         } else {
           const diffTime = currentDate.getTime() - expectedDate.getTime();
           const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
-          skippedDaysTotal += diffDays;
+          skippedDaysTotal += Math.max(0, diffDays);
           checkResult.push(`🔴 ${currentStr} (Terlewat ${diffDays} hari! Seharusnya: ${expectedStr})`);
         }
 
-        // Set harapan untuk iterasi berikutnya: tanggal saat ini + 1 hari
+        // Update ekspektasi: tanggal saat ini + 1 hari (dalam WIB)
         expectedDate = new Date(currentDate);
         expectedDate.setDate(expectedDate.getDate() + 1);
       }
@@ -258,11 +276,12 @@ Command ini mengekspor data transaksi ke file \`.txt\` atau melakukan pengecekan
       reportText += `🔍 Filter: ${filterLabel}\n`;
       reportText += `📊 Total Data Ditemukan: ${filteredRows.length} transaksi\n`;
       reportText += `📆 Total Hari Unik Tercatat: ${uniqueDates.length} hari\n`;
-      reportText += `⚠️ Total Hari Terlewat (Skip): ${skippedDaysTotal} hari\n\n`;
+      reportText += `⚠️ Total Hari Terlewat (Skip): ${skippedDaysTotal} hari\n`;
+      reportText += `🌏 Timezone: Asia/Jakarta (WIB / UTC+7)\n\n`;
       reportText += `Rincian Urutan Tanggal:\n`;
       reportText += checkResult.join("\n");
 
-      // Kirim sebagai file .txt (Menghindari error "message is too long")
+      // Kirim sebagai file .txt
       const buffer = Buffer.from(reportText, "utf-8");
       const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
       const filename = `cek_kontinuitas_${timestamp}.txt`;
@@ -274,11 +293,11 @@ Command ini mengekspor data transaksi ke file \`.txt\` atau melakukan pengecekan
       await ctx.replyWithDocument(
         new InputFile(buffer, filename),
         { 
-          caption: `✅ Laporan kontinuitas tanggal berhasil dibuat!\n📆 Total Hari: ${uniqueDates.length}\n⚠️ Total Skip: ${skippedDaysTotal} hari` 
+          caption: `✅ Laporan kontinuitas tanggal berhasil dibuat!\n📆 Total Hari: ${uniqueDates.length}\n⚠️ Total Skip: ${skippedDaysTotal} hari\n🌏 Timezone: Asia/Jakarta (WIB)` 
         }
       );
       
-      return; // Stop execution, jangan lanjut ke mode ekspor biasa
+      return;
     }
 
     // ============================
